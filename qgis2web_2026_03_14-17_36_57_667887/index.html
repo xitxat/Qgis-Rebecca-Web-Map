@@ -1,0 +1,740 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta http-equiv="X-UA-Compatible" content="IE=edge">
+        <meta name="viewport" content="initial-scale=1,user-scalable=no,maximum-scale=1,width=device-width">
+        <meta name="mobile-web-app-capable" content="yes">
+        <meta name="apple-mobile-web-app-capable" content="yes">
+        <link rel="stylesheet" href="css/leaflet.css">
+        <link rel="stylesheet" href="css/L.Control.Layers.Tree.css">
+        <link rel="stylesheet" href="css/L.Control.Locate.min.css">
+        <link rel="stylesheet" href="css/qgis2web.css">
+        <link rel="stylesheet" href="css/fontawesome-all.min.css">
+        <link rel="stylesheet" href="css/leaflet-search.css">
+        <link rel="stylesheet" href="css/filter.css">
+<link rel="stylesheet" href="css/nouislider.min.css">
+        <link rel="stylesheet" href="css/leaflet.photon.css">
+        <style>
+        html, body, #map {
+            width: 100%;
+            height: 100%;
+            padding: 0;
+            margin: 0;
+        }
+        </style>
+        <title>Web Map Rebecca</title>
+    </head>
+    <body>
+        <div id="map">
+        </div>
+        <script src="js/qgis2web_expressions.js"></script>
+        <script src="js/leaflet.js"></script>
+        <script src="js/L.Control.Layers.Tree.min.js"></script>
+        <script src="js/L.Control.Locate.min.js"></script>
+        <script src="js/leaflet.rotatedMarker.js"></script>
+        <script src="js/leaflet.pattern.js"></script>
+        <script src="js/leaflet-hash.js"></script>
+        <script src="js/Autolinker.min.js"></script>
+        <script src="js/rbush.min.js"></script>
+        <script src="js/labelgun.min.js"></script>
+        <script src="js/labels.js"></script>
+        <script src="js/leaflet.photon.js"></script>
+        <script src="js/leaflet-search.js"></script>
+        <script src="js/tailDT.js"></script>
+<script src="js/nouislider.min.js"></script>
+<script src="js/wNumb.js"></script>
+        <script src="data/uscitiesPopulation_1.js"></script>
+        <script src="data/uscitiesSunsetTimes_2.js"></script>
+        <script>
+        var highlightLayer;
+        function highlightFeature(e) {
+            highlightLayer = e.target;
+
+            if (e.target.feature.geometry.type === 'LineString' || e.target.feature.geometry.type === 'MultiLineString') {
+              highlightLayer.setStyle({
+                color: 'rgba(250, 103, 6, 1.00)',
+              });
+            } else {
+              highlightLayer.setStyle({
+                fillColor: 'rgba(250, 103, 6, 1.00)',
+                fillOpacity: 1
+              });
+            }
+            highlightLayer.openPopup();
+        }
+        var map = L.map('map', {
+            zoomControl:false, maxZoom:28, minZoom:1
+        }).fitBounds([[23.975744635641195,-128.9580547868584],[51.81593880022468,-55.53183678244361]]);
+        var hash = new L.Hash(map);
+        map.attributionControl.setPrefix('<a href="https://github.com/tomchadwin/qgis2web" target="_blank">qgis2web</a> &middot; <a href="https://leafletjs.com" title="A JS library for interactive maps">Leaflet</a> &middot; <a href="https://qgis.org">QGIS</a>');
+        var autolinker = new Autolinker({truncate: {length: 30, location: 'smart'}});
+        // remove popup's row if "visible-with-data"
+        function removeEmptyRowsFromPopupContent(content, feature) {
+         var tempDiv = document.createElement('div');
+         tempDiv.innerHTML = content;
+         var rows = tempDiv.querySelectorAll('tr');
+         for (var i = 0; i < rows.length; i++) {
+             var td = rows[i].querySelector('td.visible-with-data');
+             var key = td ? td.id : '';
+             if (td && td.classList.contains('visible-with-data') && feature.properties[key] == null) {
+                 rows[i].parentNode.removeChild(rows[i]);
+             }
+         }
+         return tempDiv.innerHTML;
+        }
+        // modify popup if contains media
+        function addClassToPopupIfMedia(content, popup) {
+            var tempDiv = document.createElement('div');
+            tempDiv.innerHTML = content;
+            var imgTd = tempDiv.querySelector('td img');
+            if (imgTd) {
+                var src = imgTd.getAttribute('src');
+                if (/\.(jpg|jpeg|png|gif|bmp|webp|avif)$/i.test(src)) {
+                    popup._contentNode.classList.add('media');
+                    setTimeout(function() {
+                        popup.update();
+                    }, 10);
+                } else if (/\.(mp3|wav|ogg|aac)$/i.test(src)) {
+                    var audio = document.createElement('audio');
+                    audio.controls = true;
+                    audio.src = src;
+                    imgTd.parentNode.replaceChild(audio, imgTd);
+                    popup._contentNode.classList.add('media');
+                    setTimeout(function() {
+                        popup.setContent(tempDiv.innerHTML);
+                        popup.update();
+                    }, 10);
+                } else if (/\.(mp4|webm|ogg|mov)$/i.test(src)) {
+                    var video = document.createElement('video');
+                    video.controls = true;
+                    video.src = src;
+                    video.style.width = "400px";
+                    video.style.height = "300px";
+                    video.style.maxHeight = "60vh";
+                    video.style.maxWidth = "60vw";
+                    imgTd.parentNode.replaceChild(video, imgTd);
+                    popup._contentNode.classList.add('media');
+                    // Aggiorna il popup quando il video carica i metadati
+                    video.addEventListener('loadedmetadata', function() {
+                        popup.update();
+                    });
+                    setTimeout(function() {
+                        popup.setContent(tempDiv.innerHTML);
+                        popup.update();
+                    }, 10);
+                } else {
+                    popup._contentNode.classList.remove('media');
+                }
+            } else {
+                popup._contentNode.classList.remove('media');
+            }
+        }
+        var title = new L.Control({'position':'topleft'});
+        title.onAdd = function (map) {
+            this._div = L.DomUtil.create('div', 'info');
+            this.update();
+            return this._div;
+        };
+        title.update = function () {
+            this._div.innerHTML = '<h2>Web Map Rebecca</h2>';
+        };
+        title.addTo(map);
+        var abstract = new L.Control({'position':'bottomleft'});
+        abstract.onAdd = function (map) {
+            this._div = L.DomUtil.create('div',
+            'leaflet-control abstract');
+            this._div.id = 'abstract'
+
+                abstract.show();
+                return this._div;
+            };
+            abstract.show = function () {
+                this._div.classList.remove("abstract");
+                this._div.classList.add("abstractUncollapsed");
+                this._div.innerHTML = 'Web Map designed for Sunset and Populations in the USA';
+        };
+        abstract.addTo(map);
+        var zoomControl = L.control.zoom({
+            position: 'topleft'
+        }).addTo(map);
+        L.control.locate({locateOptions: {maxZoom: 19}}).addTo(map);
+        var bounds_group = new L.featureGroup([]);
+        function setBounds() {
+        }
+        map.createPane('pane_BaseOSM_0');
+        map.getPane('pane_BaseOSM_0').style.zIndex = 400;
+        var layer_BaseOSM_0 = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            pane: 'pane_BaseOSM_0',
+            opacity: 1.0,
+            attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors, CC-BY-SA</a>',
+            minZoom: 1,
+            maxZoom: 28,
+            minNativeZoom: 0,
+            maxNativeZoom: 19
+        });
+        layer_BaseOSM_0;
+        map.addLayer(layer_BaseOSM_0);
+        function pop_uscitiesPopulation_1(feature, layer) {
+            layer.on({
+                mouseout: function(e) {
+                    for (var i in e.target._eventParents) {
+                        if (typeof e.target._eventParents[i].resetStyle === 'function') {
+                            e.target._eventParents[i].resetStyle(e.target);
+                        }
+                    }
+                    if (typeof layer.closePopup == 'function') {
+                        layer.closePopup();
+                    } else {
+                        layer.eachLayer(function(feature){
+                            feature.closePopup()
+                        });
+                    }
+                },
+                mouseover: highlightFeature,
+            });
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">City</th>\
+                        <td>' + (feature.properties['city'] !== null ? autolinker.link(String(feature.properties['city']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">State</th>\
+                        <td>' + (feature.properties['state_id'] !== null ? autolinker.link(String(feature.properties['state_id']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Pop.</th>\
+                        <td>' + (feature.properties['population'] !== null ? autolinker.link(String(feature.properties['population']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">density</th>\
+                        <td>' + (feature.properties['density'] !== null ? autolinker.link(String(feature.properties['density']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Timezone</th>\
+                        <td>' + (feature.properties['timezone'] !== null ? autolinker.link(String(feature.properties['timezone']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Sunrise</th>\
+                        <td>' + (feature.properties['sunrise_sh'] !== null ? autolinker.link(String(feature.properties['sunrise_sh']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Sunset</th>\
+                        <td>' + (feature.properties['sunset_sho'] !== null ? autolinker.link(String(feature.properties['sunset_sho']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">day_length</th>\
+                        <td>' + (feature.properties['day_length'] !== null ? autolinker.link(String(feature.properties['day_length']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Daylight (hours)</th>\
+                        <td>' + (feature.properties['daylight'] !== null ? autolinker.link(String(feature.properties['daylight']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Pop. Max</th>\
+                        <td>' + (feature.properties['max_pop'] !== null ? autolinker.link(String(feature.properties['max_pop']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Latest Sunset Time</th>\
+                        <td>' + (feature.properties['max_sunset'] !== null ? autolinker.link(String(feature.properties['max_sunset']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_uscitiesPopulation_1_0(feature) {
+            if (feature.properties['population'] >= 49848.000000 && feature.properties['population'] <= 761195.000000 ) {
+                return {
+                pane: 'pane_uscitiesPopulation_1',
+                interactive: true,
+            }
+            }
+            if (feature.properties['population'] >= 761195.000000 && feature.properties['population'] <= 2230722.000000 ) {
+                return {
+                pane: 'pane_uscitiesPopulation_1',
+                interactive: true,
+            }
+            }
+            if (feature.properties['population'] >= 2230722.000000 && feature.properties['population'] <= 4688346.000000 ) {
+                return {
+                pane: 'pane_uscitiesPopulation_1',
+                interactive: true,
+            }
+            }
+            if (feature.properties['population'] >= 4688346.000000 && feature.properties['population'] <= 12750807.000000 ) {
+                return {
+                pane: 'pane_uscitiesPopulation_1',
+                interactive: true,
+            }
+            }
+            if (feature.properties['population'] >= 12750807.000000 && feature.properties['population'] <= 18713220.000000 ) {
+                return {
+                pane: 'pane_uscitiesPopulation_1',
+                interactive: true,
+            }
+            }
+        }
+        map.createPane('pane_uscitiesPopulation_1');
+        map.getPane('pane_uscitiesPopulation_1').style.zIndex = 401;
+        map.getPane('pane_uscitiesPopulation_1').style['mix-blend-mode'] = 'normal';
+        var layer_uscitiesPopulation_1 = new L.geoJson(json_uscitiesPopulation_1, {
+            attribution: '',
+            interactive: true,
+            dataVar: 'json_uscitiesPopulation_1',
+            layerName: 'layer_uscitiesPopulation_1',
+            pane: 'pane_uscitiesPopulation_1',
+            onEachFeature: pop_uscitiesPopulation_1,
+            pointToLayer: function (feature, latlng) {
+                var context = {
+                    feature: feature,
+                    variables: {}
+                };
+                return L.circleMarker(latlng, style_uscitiesPopulation_1_0(feature));
+            },
+        });
+        bounds_group.addLayer(layer_uscitiesPopulation_1);
+        function pop_uscitiesSunsetTimes_2(feature, layer) {
+            layer.on({
+                mouseout: function(e) {
+                    for (var i in e.target._eventParents) {
+                        if (typeof e.target._eventParents[i].resetStyle === 'function') {
+                            e.target._eventParents[i].resetStyle(e.target);
+                        }
+                    }
+                    if (typeof layer.closePopup == 'function') {
+                        layer.closePopup();
+                    } else {
+                        layer.eachLayer(function(feature){
+                            feature.closePopup()
+                        });
+                    }
+                },
+                mouseover: highlightFeature,
+            });
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">City</th>\
+                        <td>' + (feature.properties['city'] !== null ? autolinker.link(String(feature.properties['city']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">State</th>\
+                        <td>' + (feature.properties['state_id'] !== null ? autolinker.link(String(feature.properties['state_id']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Pop.</th>\
+                        <td>' + (feature.properties['population'] !== null ? autolinker.link(String(feature.properties['population']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">density</th>\
+                        <td>' + (feature.properties['density'] !== null ? autolinker.link(String(feature.properties['density']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Timezone</th>\
+                        <td>' + (feature.properties['timezone'] !== null ? autolinker.link(String(feature.properties['timezone']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Sunrise</th>\
+                        <td>' + (feature.properties['sunrise_sh'] !== null ? autolinker.link(String(feature.properties['sunrise_sh']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Sunset</th>\
+                        <td>' + (feature.properties['sunset_sho'] !== null ? autolinker.link(String(feature.properties['sunset_sho']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">day_length</th>\
+                        <td>' + (feature.properties['day_length'] !== null ? autolinker.link(String(feature.properties['day_length']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Daylight (hours)</th>\
+                        <td>' + (feature.properties['daylight'] !== null ? autolinker.link(String(feature.properties['daylight']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Pop. Max</th>\
+                        <td>' + (feature.properties['max_pop'] !== null ? autolinker.link(String(feature.properties['max_pop']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Latest Sunset Time</th>\
+                        <td>' + (feature.properties['max_sunset'] !== null ? autolinker.link(String(feature.properties['max_sunset']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_uscitiesSunsetTimes_2_0(feature) {
+            switch(String(feature.properties['max_sunset'])) {
+                case '4:15 pm':
+                    return {
+                pane: 'pane_uscitiesSunsetTimes_2',
+                interactive: true,
+            }
+                    break;
+                case '4:30 pm':
+                    return {
+                pane: 'pane_uscitiesSunsetTimes_2',
+                interactive: true,
+            }
+                    break;
+                case '4:45 pm':
+                    return {
+                pane: 'pane_uscitiesSunsetTimes_2',
+                interactive: true,
+            }
+                    break;
+                case '5:00 pm':
+                    return {
+                pane: 'pane_uscitiesSunsetTimes_2',
+                interactive: true,
+            }
+                    break;
+                case '5:15 pm':
+                    return {
+                pane: 'pane_uscitiesSunsetTimes_2',
+                interactive: true,
+            }
+                    break;
+                case '5:30 pm':
+                    return {
+                pane: 'pane_uscitiesSunsetTimes_2',
+                interactive: true,
+            }
+                    break;
+                case '5:45 pm':
+                    return {
+                pane: 'pane_uscitiesSunsetTimes_2',
+                interactive: true,
+            }
+                    break;
+                case '5:50 pm':
+                    return {
+                pane: 'pane_uscitiesSunsetTimes_2',
+                interactive: true,
+            }
+                    break;
+                default:
+                    return {
+                pane: 'pane_uscitiesSunsetTimes_2',
+                interactive: true,
+            }
+                    break;
+            }
+        }
+        map.createPane('pane_uscitiesSunsetTimes_2');
+        map.getPane('pane_uscitiesSunsetTimes_2').style.zIndex = 402;
+        map.getPane('pane_uscitiesSunsetTimes_2').style['mix-blend-mode'] = 'normal';
+        var layer_uscitiesSunsetTimes_2 = new L.geoJson(json_uscitiesSunsetTimes_2, {
+            attribution: '',
+            interactive: true,
+            dataVar: 'json_uscitiesSunsetTimes_2',
+            layerName: 'layer_uscitiesSunsetTimes_2',
+            pane: 'pane_uscitiesSunsetTimes_2',
+            onEachFeature: pop_uscitiesSunsetTimes_2,
+            pointToLayer: function (feature, latlng) {
+                var context = {
+                    feature: feature,
+                    variables: {}
+                };
+                return L.circleMarker(latlng, style_uscitiesSunsetTimes_2_0(feature));
+            },
+        });
+        bounds_group.addLayer(layer_uscitiesSunsetTimes_2);
+        map.addLayer(layer_uscitiesSunsetTimes_2);
+        var overlaysTree = [
+            {label: 'us cities Sunset Times<br /><table><tr><td style="text-align: center;"><img src="legend/uscitiesSunsetTimes_2_before415pm0.png" /></td><td>before 4:15 pm</td></tr><tr><td style="text-align: center;"><img src="legend/uscitiesSunsetTimes_2_430pm1.png" /></td><td>4:30 pm</td></tr><tr><td style="text-align: center;"><img src="legend/uscitiesSunsetTimes_2_445pm2.png" /></td><td>4:45 pm</td></tr><tr><td style="text-align: center;"><img src="legend/uscitiesSunsetTimes_2_500pm3.png" /></td><td>5:00 pm</td></tr><tr><td style="text-align: center;"><img src="legend/uscitiesSunsetTimes_2_515pm4.png" /></td><td>5:15 pm</td></tr><tr><td style="text-align: center;"><img src="legend/uscitiesSunsetTimes_2_530pm5.png" /></td><td>5:30 pm</td></tr><tr><td style="text-align: center;"><img src="legend/uscitiesSunsetTimes_2_545pm6.png" /></td><td>5:45 pm</td></tr><tr><td style="text-align: center;"><img src="legend/uscitiesSunsetTimes_2_550pm7.png" /></td><td>5:50 pm</td></tr><tr><td style="text-align: center;"><img src="legend/uscitiesSunsetTimes_2_8.png" /></td><td></td></tr></table>', layer: layer_uscitiesSunsetTimes_2},
+            {label: 'us cities Population<br /><table><tr><td style="text-align: center;"><img src="legend/uscitiesPopulation_1_498487611950.png" /></td><td>49848 - 761195</td></tr><tr><td style="text-align: center;"><img src="legend/uscitiesPopulation_1_76119522307221.png" /></td><td>761195 - 2230722</td></tr><tr><td style="text-align: center;"><img src="legend/uscitiesPopulation_1_223072246883462.png" /></td><td>2230722 - 4688346</td></tr><tr><td style="text-align: center;"><img src="legend/uscitiesPopulation_1_4688346127508073.png" /></td><td>4688346 - 12750807</td></tr><tr><td style="text-align: center;"><img src="legend/uscitiesPopulation_1_12750807187132204.png" /></td><td>12750807 - 18713220</td></tr></table>', layer: layer_uscitiesPopulation_1},
+            {label: "Base OSM", layer: layer_BaseOSM_0},]
+        var lay = L.control.layers.tree(null, overlaysTree,{
+            //namedToggle: true,
+            //selectorBack: false,
+            //closedSymbol: '&#8862; &#x1f5c0;',
+            //openedSymbol: '&#8863; &#x1f5c1;',
+            //collapseAll: 'Collapse all',
+            //expandAll: 'Expand all',
+            collapsed: true,
+        });
+        lay.addTo(map);
+        setBounds();
+        map.addControl(new L.Control.Search({
+            layer: layer_uscitiesPopulation_1,
+            initial: false,
+            hideMarkerOnCollapse: true,
+            propertyName: 'city'}));
+        if (typeof url === 'undefined') {
+            document.getElementsByClassName('search-button')[0].className += ' fa fa-binoculars';
+        } else {
+            document.getElementsByClassName('search-button')[1].className += ' fa fa-binoculars';
+        }
+        var mapDiv = document.getElementById('map');
+        var row = document.createElement('div');
+        row.className="row";
+        row.id="all";
+        row.style.height = "100%";
+        var col1 = document.createElement('div');
+        col1.className="col9";
+        col1.id = "mapWindow";
+        col1.style.height = "99%";
+        col1.style.width = "80%";
+        col1.style.display = "inline-block";
+        var col2 = document.createElement('div');
+        col2.className="col3";
+        col2.id = "menu";
+        col2.style.display = "inline-block";
+        mapDiv.parentNode.insertBefore(row, mapDiv);
+        document.getElementById("all").appendChild(col1);
+        document.getElementById("all").appendChild(col2);
+        col1.appendChild(mapDiv)
+        var Filters = {"population": "int","max_sunset": "str","state_id": "str"};
+        function filterFunc() {
+          map.eachLayer(function(lyr){
+          if ("options" in lyr && "dataVar" in lyr["options"]){
+            features = this[lyr["options"]["dataVar"]].features.slice(0);
+            try{
+              for (key in Filters){
+                keyS = key.replace(/[^a-zA-Z0-9_]/g, "")
+                if (Filters[key] == "str" || Filters[key] == "bool"){
+                  var selection = [];
+                  var options = document.getElementById("sel_" + keyS).options
+                  for (var i=0; i < options.length; i++) {
+                    if (options[i].selected) selection.push(options[i].value);
+                  }
+                    try{
+                      if (key in features[0].properties){
+                        for (i = features.length - 1;
+                          i >= 0; --i){
+                          if (selection.indexOf(
+                          features[i].properties[key])<0
+                          && selection.length>0) {
+                          features.splice(i,1);
+                          }
+                        }
+                      }
+                    } catch(err){
+                  }
+                }
+                if (Filters[key] == "int"){
+                  sliderVals =  document.getElementById(
+                    "div_" + keyS).noUiSlider.get();
+                  try{
+                    if (key in features[0].properties){
+                    for (i = features.length - 1; i >= 0; --i){
+                      if (parseInt(features[i].properties[key])
+                          < sliderVals[0]
+                          || parseInt(features[i].properties[key])
+                          > sliderVals[1]){
+                            features.splice(i,1);
+                          }
+                        }
+                      }
+                    } catch(err){
+                    }
+                  }
+                if (Filters[key] == "real"){
+                  sliderVals =  document.getElementById(
+                    "div_" + keyS).noUiSlider.get();
+                  try{
+                    if (key in features[0].properties){
+                    for (i = features.length - 1; i >= 0; --i){
+                      if (features[i].properties[key]
+                          < sliderVals[0]
+                          || features[i].properties[key]
+                          > sliderVals[1]){
+                            features.splice(i,1);
+                          }
+                        }
+                      }
+                    } catch(err){
+                    }
+                  }
+                if (Filters[key] == "date"
+                  || Filters[key] == "datetime"
+                  || Filters[key] == "time"){
+                  try{
+                    if (key in features[0].properties){
+                      HTMLkey = key.replace(/[&\/\\#,+()$~%.'":*?<>{} ]/g, '');
+                      startdate = document.getElementById("dat_" +
+                        HTMLkey + "_date1").value.replace(" ", "T");
+                      enddate = document.getElementById("dat_" +
+                        HTMLkey + "_date2").value.replace(" ", "T");
+                      for (i = features.length - 1; i >= 0; --i){
+                        if (features[i].properties[key] < startdate
+                          || features[i].properties[key] > enddate){
+                          features.splice(i,1);
+                        }
+                      }
+                    }
+                  } catch(err){
+                  }
+                }
+              }
+            } catch(err){
+            }
+          this[lyr["options"]["layerName"]].clearLayers();
+          this[lyr["options"]["layerName"]].addData(features);
+          }
+          })
+        }
+            document.getElementById("menu").appendChild(
+                document.createElement("div"));
+            var div_population = document.createElement("div");
+            div_population.id = "div_population";
+            div_population.className = "slider";
+            document.getElementById("menu").appendChild(div_population);
+            var lab_population = document.createElement('div');
+            lab_population.innerHTML  = 'population: <span id="val_population"></span>';
+            lab_population.className = 'filterlabel';
+            document.getElementById("menu").appendChild(lab_population);
+            var reset_population = document.createElement('div');
+            reset_population.innerHTML = 'clear filter';
+            reset_population.className = 'filterlabel';
+            lab_population.className = 'filterlabel';
+            reset_population.onclick = function() {
+                sel_population.noUiSlider.reset();
+            };
+            document.getElementById("menu").appendChild(reset_population);
+            var sel_population = document.getElementById('div_population');
+            noUiSlider.create(sel_population, {
+                connect: true,
+                start: [49848, 18713220],
+                step: 1,
+                format: wNumb({
+                    decimals: 0,
+                    }),
+                range: {
+                min: 49848,
+                max: 18713220
+                }
+            });
+            sel_population.noUiSlider.on('update', function (values) {
+            filterVals =[];
+            for (value in values){
+            filterVals.push(parseInt(value))
+            }
+            val_population = document.getElementById('val_population');
+            val_population.innerHTML = values.join(' - ');
+                filterFunc()
+            });
+            document.getElementById("menu").appendChild(
+                document.createElement("div"));
+            var div_max_sunset = document.createElement('div');
+            div_max_sunset.id = "div_max_sunset";
+            div_max_sunset.className= "filterselect";
+            document.getElementById("menu").appendChild(div_max_sunset);
+            sel_max_sunset = document.createElement('select');
+            sel_max_sunset.multiple = true;
+            sel_max_sunset.size = 8;
+            sel_max_sunset.id = "sel_max_sunset";
+            var max_sunset_options_str = "<option value='' unselected></option>";
+            sel_max_sunset.onchange = function(){filterFunc()};
+            max_sunset_options_str  += '<option value="4:15 pm">4:15 pm</option>';
+            max_sunset_options_str  += '<option value="4:30 pm">4:30 pm</option>';
+            max_sunset_options_str  += '<option value="4:45 pm">4:45 pm</option>';
+            max_sunset_options_str  += '<option value="5:00 pm">5:00 pm</option>';
+            max_sunset_options_str  += '<option value="5:15 pm">5:15 pm</option>';
+            max_sunset_options_str  += '<option value="5:30 pm">5:30 pm</option>';
+            max_sunset_options_str  += '<option value="5:45 pm">5:45 pm</option>';
+            max_sunset_options_str  += '<option value="5:50 pm">5:50 pm</option>';
+            sel_max_sunset.innerHTML = max_sunset_options_str;
+            div_max_sunset.appendChild(sel_max_sunset);
+            var lab_max_sunset = document.createElement('div');
+            lab_max_sunset.innerHTML = 'max_sunset';
+            lab_max_sunset.className = 'filterlabel';
+            div_max_sunset.appendChild(lab_max_sunset);
+            var reset_max_sunset = document.createElement('div');
+            reset_max_sunset.innerHTML = 'clear filter';
+            reset_max_sunset.className = 'filterlabel';
+            reset_max_sunset.onclick = function() {
+                var options = document.getElementById("sel_max_sunset").options;
+                for (var i=0; i < options.length; i++) {
+                    options[i].selected = false;
+                }
+                filterFunc();
+            };
+            div_max_sunset.appendChild(reset_max_sunset);
+            document.getElementById("menu").appendChild(
+                document.createElement("div"));
+            var div_state_id = document.createElement('div');
+            div_state_id.id = "div_state_id";
+            div_state_id.className= "filterselect";
+            document.getElementById("menu").appendChild(div_state_id);
+            sel_state_id = document.createElement('select');
+            sel_state_id.multiple = true;
+            sel_state_id.size = 10;
+            sel_state_id.id = "sel_state_id";
+            var state_id_options_str = "<option value='' unselected></option>";
+            sel_state_id.onchange = function(){filterFunc()};
+            state_id_options_str  += '<option value="AL">AL</option>';
+            state_id_options_str  += '<option value="AR">AR</option>';
+            state_id_options_str  += '<option value="AZ">AZ</option>';
+            state_id_options_str  += '<option value="CA">CA</option>';
+            state_id_options_str  += '<option value="CO">CO</option>';
+            state_id_options_str  += '<option value="CT">CT</option>';
+            state_id_options_str  += '<option value="DC">DC</option>';
+            state_id_options_str  += '<option value="DE">DE</option>';
+            state_id_options_str  += '<option value="FL">FL</option>';
+            state_id_options_str  += '<option value="GA">GA</option>';
+            state_id_options_str  += '<option value="IA">IA</option>';
+            state_id_options_str  += '<option value="ID">ID</option>';
+            state_id_options_str  += '<option value="IL">IL</option>';
+            state_id_options_str  += '<option value="IN">IN</option>';
+            state_id_options_str  += '<option value="KS">KS</option>';
+            state_id_options_str  += '<option value="KY">KY</option>';
+            state_id_options_str  += '<option value="LA">LA</option>';
+            state_id_options_str  += '<option value="MA">MA</option>';
+            state_id_options_str  += '<option value="MD">MD</option>';
+            state_id_options_str  += '<option value="ME">ME</option>';
+            state_id_options_str  += '<option value="MI">MI</option>';
+            state_id_options_str  += '<option value="MN">MN</option>';
+            state_id_options_str  += '<option value="MO">MO</option>';
+            state_id_options_str  += '<option value="MS">MS</option>';
+            state_id_options_str  += '<option value="MT">MT</option>';
+            state_id_options_str  += '<option value="NC">NC</option>';
+            state_id_options_str  += '<option value="ND">ND</option>';
+            state_id_options_str  += '<option value="NE">NE</option>';
+            state_id_options_str  += '<option value="NH">NH</option>';
+            state_id_options_str  += '<option value="NJ">NJ</option>';
+            state_id_options_str  += '<option value="NM">NM</option>';
+            state_id_options_str  += '<option value="NV">NV</option>';
+            state_id_options_str  += '<option value="NY">NY</option>';
+            state_id_options_str  += '<option value="OH">OH</option>';
+            state_id_options_str  += '<option value="OK">OK</option>';
+            state_id_options_str  += '<option value="OR">OR</option>';
+            state_id_options_str  += '<option value="PA">PA</option>';
+            state_id_options_str  += '<option value="RI">RI</option>';
+            state_id_options_str  += '<option value="SC">SC</option>';
+            state_id_options_str  += '<option value="SD">SD</option>';
+            state_id_options_str  += '<option value="TN">TN</option>';
+            state_id_options_str  += '<option value="TX">TX</option>';
+            state_id_options_str  += '<option value="UT">UT</option>';
+            state_id_options_str  += '<option value="VA">VA</option>';
+            state_id_options_str  += '<option value="VT">VT</option>';
+            state_id_options_str  += '<option value="WA">WA</option>';
+            state_id_options_str  += '<option value="WI">WI</option>';
+            state_id_options_str  += '<option value="WV">WV</option>';
+            state_id_options_str  += '<option value="WY">WY</option>';
+            sel_state_id.innerHTML = state_id_options_str;
+            div_state_id.appendChild(sel_state_id);
+            var lab_state_id = document.createElement('div');
+            lab_state_id.innerHTML = 'state_id';
+            lab_state_id.className = 'filterlabel';
+            div_state_id.appendChild(lab_state_id);
+            var reset_state_id = document.createElement('div');
+            reset_state_id.innerHTML = 'clear filter';
+            reset_state_id.className = 'filterlabel';
+            reset_state_id.onclick = function() {
+                var options = document.getElementById("sel_state_id").options;
+                for (var i=0; i < options.length; i++) {
+                    options[i].selected = false;
+                }
+                filterFunc();
+            };
+            div_state_id.appendChild(reset_state_id);
+        </script>        
+    </body>
+</html>
